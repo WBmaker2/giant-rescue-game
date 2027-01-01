@@ -52,7 +52,10 @@ function playStep(c: Ctx, out: AudioNode, step: number, at: number, hot: boolean
   if (SONG.pluck[s] === 'x') for (const n of chord) tone(c, out, hz(root + n), t, unit * 1.2, 'triangle', 0.06);
   if (bar >= 2 && bar % 16 < 14) { const n = SONG.lead[bar % 8].split(' ')[s]; if (n !== '.') { const f = hz(root + Number(n) + 12); tone(c, out, f, t, unit * 2.4, 'sine', 0.15); tone(c, out, f * 3, t, unit * 0.7, 'sine', 0.035); } } // 실로폰 소리
 }
-function makeBus(c: Ctx, out: AudioNode) { const g = c.createGain(), k = c.createDynamicsCompressor(); g.gain.value = 0.8; k.threshold.value = -16; k.ratio.value = 4; g.connect(k).connect(out); return g; }
+/** 음성 안내가 나오는 동안 음악을 줄입니다. */
+let ducked = false;
+export function duck(v: boolean) { ducked = v; if (bus && ctx) bus.gain.setTargetAtTime(v ? 0.2 : 0.8, ctx.currentTime, v ? 0.05 : 0.25); }
+function makeBus(c: Ctx, out: AudioNode) { const g = c.createGain(), k = c.createDynamicsCompressor(); g.gain.value = ducked ? 0.2 : 0.8; k.threshold.value = -16; k.ratio.value = 4; g.connect(k).connect(out); return g; }
 export function startMusic() {
   if (!ctx || bus) return;
   const c = ctx, out = (bus = makeBus(c, master)); let step = 0, next = c.currentTime + 0.05;

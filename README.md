@@ -24,6 +24,8 @@
 
 시작하기 전에 편하게 한 번 서고 두 팔을 한 번 들면, 팔 길이와 몸 비율, 서 있는 거리를 재서 인식 기준을 맞춥니다. 잰 값은 저장하지 않고 시작할 때마다 다시 잽니다.
 
+해야 할 동작을 한국어로 말해 줍니다. 컴퓨터에 들어 있는 한국어 목소리로만 읽으며, 오른쪽 아래 "음성 안내 끄기"로 끌 수 있습니다. 한국어 목소리가 없는 컴퓨터에서는 글로만 안내합니다.
+
 사고 사이에는 6초씩 쉽니다. 머리부터 허리까지, 그리고 든 손까지 화면에 보이게 서면 잘 인식합니다.
 
 ## 만든 방법
@@ -32,6 +34,7 @@
 - `src/gesture.ts`: 동작 인식 기준 (`G` 값을 고치면 난이도가 바뀝니다)
 - `src/gesture.ts` 의 `Measure`: 준비 단계의 몸 재기. `tests/fixtures/child.mp4`, `tall.mp4` 는 팔이 짧은 아이와 팔이 긴 어른 체형의 가상 사람입니다.
 - `src/rules.ts`: 사고 순서, 시간, 점수
+- `src/voice.ts`: 음성 안내의 말과 순서
 - `src/audio.ts`, `src/fx.ts`: 코드로 만든 음악과 효과음, 물·불·연기
 - 카메라 인식과 두 사람 구분 방식은 [interactive-run-game](https://github.com/WBmaker2/interactive-run-game)을 이어받았습니다.
 - `tests/fixtures/rescue.mp4` 는 `blender/build_test_person.py` 로 만든 가상 사람이며 실제 인물이 아닙니다. 개발 서버에서 `?video=/tests/fixtures/rescue.mp4` 를 붙이면 웹캠 없이 시험할 수 있습니다.
