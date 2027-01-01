@@ -2,7 +2,7 @@ import '@fontsource/jua';
 import './style.css';
 import * as THREE from 'three';
 import * as audio from './audio';
-import { aimMatch, GestureTracker, type Hint } from './gesture';
+import { aimMatch, GestureTracker, Measure, PLAIN, type Hint } from './gesture';
 import { icon, type Icon } from './icons';
 import { Kit } from './kit';
 import { Camera, PoseEye } from './pose';
@@ -16,9 +16,9 @@ const SAY: Record<Exclude<Hint, null>, string> = { bothUp: '두 팔을 모두 �
 const WHO = ['왼쪽 거인', '오른쪽 거인'], KINDS: [Kind, string][] = [['bridge', '다리 받치기'], ['fire', '불 끄기'], ['rock', '바위 막기'], ['carry', '시민 옮기기']];
 
 /** 카메라 앞의 한 사람. 혼자 하면 한 명, 둘이 하면 두 명입니다. */
-interface Player { eye: PoseEye; track: GestureTracker; /** 물줄기가 향하는 곳 */ water: THREE.Vector3 | null; hit: boolean; hintFor: number; hint: string }
+interface Player { eye: PoseEye; track: GestureTracker; /** 준비 단계의 몸 재기 */ fit: Measure; /** 물줄기가 향하는 곳 */ water: THREE.Vector3 | null; hit: boolean; hintFor: number; hint: string }
 const cam = new Camera(), kit = new Kit();
-const everyone: Player[] = [0, 1].map(() => ({ eye: new PoseEye(cam), track: new GestureTracker(), water: null, hit: false, hintFor: 0, hint: '' }));
+const everyone: Player[] = [0, 1].map(() => ({ eye: new PoseEye(cam), track: new GestureTracker(), fit: new Measure(), water: null, hit: false, hintFor: 0, hint: '' }));
 let players = [everyone[0]], turn = 0;
 let world: World, mode: Mode = 'boot', duo = localStorage.getItem('duo') === '1', stage = 0, drill: Kind | null = null, waves: Wave[] = SOLO[0], index = 0, live: Incident[] = [], ons: boolean[] = [];
 let health = 100, citizens = 0, banked = 0, timer = 0, held = 0, lostFor = 0, paused = false, honk = 0, holder = -1, seen: number[] = [];
@@ -83,7 +83,7 @@ async function begin() {
   catch (e) { console.error(e); if (mode === 'setup') panel('동작 인식을 준비하지 못했어요', '처음 한 번은 인터넷 연결이 필요해요. 연결을 확인하고 다시 시도해 주세요.'); return; }
   if (mode === 'setup') ready();
 }
-function ready() { go('ready'); held = 0; clearWave(); world.shot = 'play'; screen(''); audio.startMusic(); }
+function ready() { go('ready'); for (const p of players) { p.fit = new Measure(); p.track.body = PLAIN; } held = 0; clearWave(); world.shot = 'play'; screen(''); audio.startMusic(); }
 function start() { index = 0; health = 100; citizens = banked = 0; clearWave(); audio.setStage(drill ? 0 : stage); rest(3.4); audio.sfx.go(); }
 function rest(sec: number) { go('rest'); timer = sec; world.shot = 'play'; hud(); }
 function spawn() {
@@ -113,7 +113,8 @@ function result() {
     <div class="acts">${next ? `<button class="go" data-act="next">${stage + 2}단계로 가기</button>` : ''}<button class="go ${next ? 'sub' : ''}" data-act="again">다시 하기</button></div><p class="lead small">${duo ? '둘 다 ' : ''}두 팔을 들고 있으면 ${next ? '다음 단계로 가요' : '다시 시작돼요'}.</p></section>`, 'left');
   audio.sfx.fanfare(); for (let i = 0; i < n; i++) setTimeout(() => audio.sfx.star(i), 700 + i * 320); held = -3;
 }
-function replay(next: boolean) { if (next) choose(stage + 1, null); ready(); start(); }
+/** 같은 사람이 이어서 하므로 몸을 다시 재지 않습니다. */
+function replay(next: boolean) { if (next) choose(stage + 1, null); screen(''); audio.startMusic(); start(); }
 
 // ---------- 매 프레임 ----------
 const active = <T extends Incident>(c: new (...a: never[]) => T) => live.filter((i): i is T => i instanceof c && !i.outcome);
@@ -167,17 +168,24 @@ function restFrame(dt: number) {
   else cards([{ icon: 'rest', title: first ? (drill ? '동작 연습' : `${stage + 1}단계 ${STAGE_NAMES[stage]}`) : '팔을 내리고 쉬어요', sub: first ? `팔을 내리고 준비해요, ${sec}초` : waves[index].length > 1 && !duo ? `${sec}초 뒤에 사고가 ${waves[index].length}가지 겹쳐요. 하나씩 해결해요` : `${sec}초 뒤에 다음 사고가 일어나요`, color: 'rest', bar: timer / (first ? 3.4 : R.rest) }]);
   if (timer <= 0) spawn();
 }
-function readyFrame(dt: number) {
-  const up = players.every((p) => p.track.visible && p.track.support); held = up ? held + dt : Math.max(0, held - dt * 2);
+/** 준비: 편하게 서기 → 두 팔 들기. 그동안 몸을 재서 인식 기준을 맞춥니다. */
+const astray = (p: Player) => Math.abs(p.track.offset) > (duo ? 0.75 : 0.9);
+function measure(p: Player, now: number) {
+  const f = p.fit, was = f.step; if (!p.track.visible || astray(p)) return;
+  f.update(p.eye.landmarks, p.eye.aspect, now); if (f.step !== was) { p.track.body = f.body; audio.sfx.tick(); }
+}
+function readyFrame() {
   cards(players.map((p, n): Card => {
-    const s = p.track, lm = p.eye.landmarks, far = s.visible && lm && Math.abs(lm[11].x - lm[12].x) * p.eye.aspect > 0.5, side = Math.abs(s.offset) > (duo ? 0.75 : 0.9) ? (s.offset > 0 ? '왼쪽' : '오른쪽') : '';
-    const base = { bar: Math.min(1, held), who: duo ? n : undefined };
+    const s = p.track, f = p.fit, base = { bar: f.step === 'done' ? 1 : f.step === 'lift' ? 0.5 + f.progress / 2 : f.progress / 2, who: duo ? n : undefined };
     if (!s.visible) return { icon: 'stand', title: duo ? `${n ? '오른쪽' : '왼쪽'} 칸에 서 주세요` : '화면 가운데에 서 주세요', sub: duo ? '둘이 나란히, 허리까지 보이게 서요' : '머리부터 허리까지 보이게 두 걸음쯤 물러나요', color: 'rest', ...base };
-    if (far) return { icon: 'stand', title: '조금 더 뒤로 가 주세요', sub: '팔을 들어도 손이 화면에 보이면 좋아요', color: 'rest', ...base };
-    if (side) return { icon: 'stand', title: `${side}으로 조금 옮겨요`, sub: duo ? '내 칸 가운데에 서면 잘 보여요' : '화면 가운데에 서면 잘 보여요', color: 'rest', ...base };
-    return { icon: 'support', title: s.support ? '좋아요, 그대로!' : '두 팔을 들면 시작해요', sub: duo ? '둘이 함께 들어야 시작해요' : '거인도 나를 따라 팔을 들어요', color: s.support ? 'good' : 'bridge', ...base };
+    if (f.step === 'done') return { icon: 'support', title: '내 몸에 맞췄어요!', sub: duo ? '팔을 내리고 기다려요' : '이제 도시를 지키러 가요', color: 'good', ...base };
+    if (astray(p)) return { icon: 'stand', title: `${s.offset > 0 ? '왼쪽' : '오른쪽'}으로 조금 옮겨요`, sub: duo ? '내 칸 가운데에 서면 잘 보여요' : '화면 가운데에 서면 잘 보여요', color: 'rest', ...base };
+    if (f.step === 'lift') return { icon: 'support', title: f.progress > 0.05 ? '좋아요, 그대로!' : '두 팔을 번쩍 들어요', sub: '팔 길이를 재고 있어요', color: f.progress > 0.05 ? 'good' : 'bridge', ...base };
+    if (f.place === 'near') return { icon: 'stand', title: '조금 뒤로 가 주세요', sub: '허리와 든 손이 모두 보이면 좋아요', color: 'rest', ...base };
+    if (f.place === 'far') return { icon: 'stand', title: '조금 앞으로 와 주세요', sub: '가까이 오면 더 잘 알아봐요', color: 'rest', ...base };
+    return { icon: 'stand', title: '팔을 내리고 편하게 서요', sub: f.still ? '몸의 크기를 재고 있어요' : '잠깐만 가만히 있어요', color: 'rest', ...base };
   }));
-  if (held >= 1) start();
+  if (players.every((p) => p.fit.step === 'done')) start();
 }
 
 const BONES = [[11, 12], [11, 23], [12, 24], [23, 24], [11, 13], [13, 15], [12, 14], [14, 16]];
@@ -206,14 +214,14 @@ function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000) * speed; last = now; clock += dt;
   const on = mode !== 'boot' && mode !== 'title' && mode !== 'setup';
   // 둘이 할 때는 한 프레임에 한 사람씩 번갈아 분석해 화면이 끊기지 않게 합니다.
-  if (on) for (let k = 0; k < players.length; k++) { const p = players[(turn + k) % players.length]; if (!p.eye.detect(now)) continue; p.track.update(p.eye.landmarks, p.eye.world, p.eye.aspect, now); turn = (turn + k + 1) % players.length; break; }
+  if (on) for (let k = 0; k < players.length; k++) { const p = players[(turn + k) % players.length]; if (!p.eye.detect(now)) continue; p.track.update(p.eye.landmarks, p.eye.world, p.eye.aspect, now); if (mode === 'ready') measure(p, now); turn = (turn + k + 1) % players.length; break; }
   if (on && cam.ended) { go('setup'); cards([]); panel('카메라 연결이 끊어졌어요', '웹캠을 확인하고 다시 시도해 주세요.'); }
   if (mode === 'play' || (mode === 'rest' && index < waves.length)) { // 화면에서 벗어나면 시간을 멈추고 기다립니다.
     const gone = players.findIndex((p) => !p.track.visible); lostFor = gone < 0 ? 0 : lostFor + dt; paused = lostFor > 0.7;
     if (paused) { audio.quiet(); cards([{ icon: 'stand', title: '잠깐 멈췄어요', sub: duo ? `${WHO[gone]}이 화면 안으로 돌아오면 이어서 해요` : '화면 안으로 돌아오면 이어서 해요', color: 'rest', bar: 0 }]); }
   }
   if (!paused) {
-    if (mode === 'play') playFrame(dt); else if (mode === 'rest') restFrame(dt); else if (mode === 'ready') readyFrame(dt);
+    if (mode === 'play') playFrame(dt); else if (mode === 'rest') restFrame(dt); else if (mode === 'ready') readyFrame();
     else if (mode === 'result') { held = players.every((p) => p.track.support) ? held + dt : Math.min(0, held + dt); if (held > 1.2) replay(hasNext()); }
   }
   drawWorld(dt, on); drawMirror();
@@ -259,6 +267,6 @@ async function boot() {
   const fit = () => world.resize(innerWidth, innerHeight); addEventListener('resize', fit); fit(); world.cut('title'); title(); requestAnimationFrame(frame);
 }
 if (import.meta.env.DEV) Object.assign(window, { __game: {
-  get s() { return { mode, duo, stage, index, health, citizens, paused, t: cam.video.currentTime, live: live.map((i, n) => ({ kind: i.kind, on: ons[n], out: i.outcome, p: i.progress, plan: i.plan, phase: (i as CarryIncident).phase, fall: i instanceof RockIncident ? i.fall(i.next) : undefined })), who: players.map((p) => ({ vis: p.track.visible, sup: p.track.support, aim: p.track.aim?.side ?? null, block: p.track.block, cup: p.track.cup, arms: p.track.arms, cost: p.eye.cost })) }; },
+  get s() { return { mode, duo, stage, index, health, citizens, paused, t: cam.video.currentTime, live: live.map((i, n) => ({ kind: i.kind, on: ons[n], out: i.outcome, p: i.progress, plan: i.plan, phase: (i as CarryIncident).phase, fall: i instanceof RockIncident ? i.fall(i.next) : undefined })), who: players.map((p) => ({ vis: p.track.visible, sup: p.track.support, aim: p.track.aim?.side ?? null, block: p.track.block, cup: p.track.cup, arms: p.track.arms, body: p.track.body, fit: [p.fit.step, p.fit.progress, p.fit.place], cost: p.eye.cost })) }; },
   set speed(v: number) { speed = v; }, cam, players: everyone, get world() { return world; }, spawn: (w: Wave) => { waves = [w]; index = 0; health = 100; citizens = banked = 0; screen(''); spawn(); } } });
 void boot();

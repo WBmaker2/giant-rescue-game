@@ -22,12 +22,15 @@
 
 둘이 협동하기는 웹캠 한 대 앞에 나란히 서고, 화면 왼쪽에 보이는 사람이 왼쪽 거인입니다. 점수는 합쳐서 계산합니다.
 
+시작하기 전에 편하게 한 번 서고 두 팔을 한 번 들면, 팔 길이와 몸 비율, 서 있는 거리를 재서 인식 기준을 맞춥니다. 잰 값은 저장하지 않고 시작할 때마다 다시 잽니다.
+
 사고 사이에는 6초씩 쉽니다. 머리부터 허리까지, 그리고 든 손까지 화면에 보이게 서면 잘 인식합니다.
 
 ## 만든 방법
 
 - `blender/build_assets.py`: 모든 3D 모델 (`npm run assets` 로 다시 만들기)
 - `src/gesture.ts`: 동작 인식 기준 (`G` 값을 고치면 난이도가 바뀝니다)
+- `src/gesture.ts` 의 `Measure`: 준비 단계의 몸 재기. `tests/fixtures/child.mp4`, `tall.mp4` 는 팔이 짧은 아이와 팔이 긴 어른 체형의 가상 사람입니다.
 - `src/rules.ts`: 사고 순서, 시간, 점수
 - `src/audio.ts`, `src/fx.ts`: 코드로 만든 음악과 효과음, 물·불·연기
 - 카메라 인식과 두 사람 구분 방식은 [interactive-run-game](https://github.com/WBmaker2/interactive-run-game)을 이어받았습니다.

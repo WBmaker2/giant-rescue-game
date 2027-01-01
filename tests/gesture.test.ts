@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aimMatch, GestureTracker, type Pt } from '../src/gesture';
+import { aimMatch, GestureTracker, Measure, PLAIN, type Body, type Pt } from '../src/gesture';
 
 /** 손 위치로 가짜 관절을 만듭니다. 거울 기준(x + = 본인 오른쪽), 몸통 길이 = 1, 앞쪽 = z */
 type V3 = [number, number, number];
@@ -47,4 +47,19 @@ describe('시민 옮기기', () => {
   it('두 손을 모으면 인식하고, 손 위치를 따라간다', () => { const t = run(body(...cup(0))); expect(t.cup).toBeCloseTo(0, 1); expect(run(body(...cup(0.5))).cup).toBeGreaterThan(0.7); expect(run(body(...cup(-0.5))).cup).toBeLessThan(-0.7); });
   it('손을 모은 동안에는 물이 나가지 않는다', () => { expect(run(body(...cup(0.6))).aim).toBeNull(); });
   it('팔을 내리거나 벌리거나 들면 아니다', () => { for (const [r, l] of [[DOWN, DOWN], [[0.3, -0.4, 0.3], [0.3, -0.4, 0.3]], [UP, UP]] as [V3, V3][]) expect(run(body(r, l)).cup).toBeNull(); });
+});
+
+describe('내 몸에 맞추기', () => {
+  /** 팔 길이를 바꾼 사람이 편하게 섰다가 두 팔을 드는 동안 잽니다. */
+  const long = (k: number, v: V3): V3 => [v[0] * k, v[1] * k, v[2] * k];
+  function fit(k: number, o: { size?: number; up?: V3 } = {}): Measure { const m = new Measure(); let t = 0; for (; t < 1200; t += 33) m.update(body(long(k, DOWN), long(k, DOWN), o).lm, 16 / 9, t); const up = o.up ?? long(k, UP); for (; t < 2600; t += 33) m.update(body(up, up, o).lm, 16 / 9, t); return m; }
+  const as = (b: Body, r: V3, l: V3, size = 0.2) => { const t = new GestureTracker(); t.body = b; return run(body(r, l, { size }), t); };
+  it('팔이 짧은 아이와 긴 어른의 팔 길이를 거리와 상관없이 잰다', () => { for (const size of [0.13, 0.2, 0.3]) for (const k of [0.8, 1, 1.25]) { const m = fit(k, { size }); expect(m.step).toBe('done'); expect(m.body.arm).toBeCloseTo(1.02 * k, 1); } });
+  it('팔이 짧으면 조금 덜 올려도 받치기가 된다', () => { const up: V3 = [0.2, 0.45, 0]; expect(as(PLAIN, up, up).support).toBe(false); expect(as(fit(0.8).body, up, up).support).toBe(true); });
+  it('팔을 높이 들기 힘든 사람도 준비를 마치고 받칠 수 있다', () => { const up: V3 = [0.4, 0.56, 0], low: V3 = [0.4, 0.42, 0]; const m = fit(1, { up }); expect(m.step).toBe('done'); expect(as(m.body, low, low).support).toBe(true); });
+  it('팔이 짧으면 손을 조금만 옮겨도 끝까지 간다', () => { const b = fit(0.8).body, c = 0.42, r: V3 = [c + 0.1 - 0.37, -0.4, 0.4], l: V3 = [-(c - 0.1) - 0.37, -0.4, 0.4]; expect(as(PLAIN, r, l).cup!).toBeLessThan(0.8); expect(as(b, r, l).cup!).toBeGreaterThan(0.95); });
+  it('맞춘 뒤에도 쉬는 자세나 다른 동작을 받치기로 보지 않는다', () => { for (const k of [0.8, 1, 1.25]) { const b = fit(k).body, f: V3 = [0, 0.1 * k, 0.95 * k]; expect(as(b, long(k, DOWN), long(k, DOWN)).support).toBe(false); expect(as(b, [k, 0, 0], [k, 0, 0]).support).toBe(false); const t = as(b, f, f); expect(t.block).toBe(true); expect(t.support).toBe(false); expect(as(b, long(k, [1, 0.2, 0]), long(k, DOWN)).aim?.side).toBe('R'); } });
+  it('너무 가깝거나 멀면 알려 준다', () => { const at = (size: number) => { const m = new Measure(); for (let t = 0; t < 800; t += 33) m.update(body(DOWN, DOWN, { size }).lm, 16 / 9, t); return m.place; }; expect(at(0.52)).toBe('near'); expect(at(0.07)).toBe('far'); expect(at(0.25)).toBe('ok'); });
+  it('팔을 든 채로는 첫 동작을 재지 않고, 오래 걸리면 기본값으로 넘어간다', () => { const m = new Measure(); let t = 0; for (; t < 3000; t += 33) m.update(body(UP, UP).lm, 16 / 9, t); expect(m.step).toBe('stand'); for (; t < 9000; t += 33) m.update(body(UP, UP).lm, 16 / 9, t); expect(m.step).toBe('done'); });
+  it('허리가 화면 밖으로 나가도 잰 비율로 몸통을 어림한다', () => { const b = fit(1).body, p = body(UP, UP); for (const i of [23, 24]) p.lm[i].visibility = 0; const t = new GestureTracker(); t.body = b; expect(run(p, t).arms!.R.rise).toBeCloseTo(1, 0); });
 });

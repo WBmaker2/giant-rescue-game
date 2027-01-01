@@ -4,7 +4,9 @@ import bpy, math, sys, os
 from mathutils import Vector as V
 out = sys.argv[sys.argv.index('--') + 1]
 SET2 = os.environ.get('SET') == '2'  # 바위 막기, 시민 옮기기
-FPS, DUR = 15, 28 if SET2 else 52
+# 체형: 키 배율, 팔 길이 배율, 머리 크기 배율 (준비 단계의 몸 재기를 시험할 때)
+BODY = {'child': (.66, .84, 1.35), 'tall': (1.14, 1.14, .95)}.get(os.environ.get('BODY', '')); K, ARM, HEAD = BODY or (1, 1, 1)
+FPS, DUR = 15, 34 if BODY else 28 if SET2 else 52
 bpy.ops.wm.read_factory_settings(use_empty=True)
 S = bpy.context.scene
 def mat(n, c, r=.7):
@@ -29,6 +31,7 @@ torso = ball(shirt, (.19, .115, .31)); chest = ball(shirt, (.195, .12, .17)); hi
 head = [(ball(skin, (.085, .10, .125)), V((0, 0, 0))), (ball(hair, (.092, .10, .10)), V((0, .025, .045))), (ball(skin, (.014, .02, .024)), V((0, -.10, -.01))), (ball(lip, (.03, .01, .008)), V((0, -.088, -.055)))]
 for x in (-.034, .034): head += [(ball(shoe, (.016, .008, .010)), V((x, -.09, .022))), (ball(dark, (.008, .006, .009)), V((x, -.097, .022))), (ball(hair, (.02, .006, .004)), V((x, -.093, .048)))]
 for x in (-.086, .086): head.append((ball(skin, (.012, .02, .03)), V((x, 0, 0))))
+for o, _ in head: o.scale = o.scale * HEAD
 def place(o, a, b):
     d = b - a; o.location = (a + b) / 2; o.rotation_mode = 'QUATERNION'; o.rotation_quaternion = d.to_track_quat('Z', 'Y'); o.scale = (1, 1, d.length)
 def ik(a, b, l1, l2, pole):
@@ -58,6 +61,15 @@ if SET2: KEYS = [
     (18, 21.5, (-.38, .25, -.20), (.13, .27, -.20)),    # 모은 채 본인 왼쪽으로
     (23, 26, (.12, 0, .52), (.12, 0, .52)),             # 만세: 막기도 모으기도 아님
 ]
+if BODY: KEYS = [(a, b, tuple(v * ARM for v in r), tuple(v * ARM for v in l)) for a, b, r, l in [
+    (3, 7, (.16, 0, .46), (.16, 0, .46)),               # 만세 (팔을 조금 굽힘)
+    (8.5, 11, (.53, 0, .06), DOWN),                     # 오른팔 가리키기
+    (12.5, 15, DOWN, (.33, .40, .12)),                  # 왼팔을 화면 쪽으로 비스듬히
+    (16.5, 19, (.0, .50, .05), (.0, .50, .05)),         # 바위 막기
+    (20.5, 23.5, (-.12, .28, -.24), (-.12, .28, -.24)), # 두 손 모으기: 가운데, 오른쪽, 왼쪽
+    (23, 26, (.13, .27, -.20), (-.38, .25, -.20)), (25.5, 29, (-.38, .25, -.20), (.13, .27, -.20)),
+    (30.5, 33, (.02, .10, -.42), (-.12, .16, -.28)),    # 배에 손: 아무 동작도 아님
+]]; DOWN = tuple(v * ARM for v in DOWN)
 def pose(t):
     c = V((0, 0, .93)); J = {'hip': c, 'ch': c + V((0, 0, .46))}
     for s, k, n in (('R', -1, 2), ('L', 1, 3)):
@@ -66,20 +78,20 @@ def pose(t):
         w = V(DOWN)
         for key in KEYS: w = w.lerp(V(key[n]), bump(t, key[0], key[1], .45))
         w = J['sh' + s] + V((k * w.x, -w.y, w.z + .012 * math.sin(t * 5 + k)))
-        J['wr' + s] = w; J['el' + s] = ik(J['sh' + s], w, .28, .27, V((k * .5, .5, -.4)))
+        J['wr' + s] = w; J['el' + s] = ik(J['sh' + s], w, .28 * ARM, .27 * ARM, V((k * .5, .5, -.4)))
     return J
 def put(t):
     J = pose(t)
     torso.location = J['hip'].lerp(J['ch'], .5); chest.location = J['ch'] + V((0, 0, -.07)); hipb.location = J['hip']
     place(neck, J['ch'] + V((0, 0, .02)), J['ch'] + V((0, 0, .17)))
-    for o, d in head: o.location = J['ch'] + V((0, -.02, .27)) + d
+    for o, d in head: o.location = J['ch'] + V((0, -.02, .27 + .125 * (HEAD - 1))) + d * HEAD
     for s in 'RL':
         place(L['ua' + s], J['sh' + s], J['el' + s]); place(L['fa' + s], J['el' + s], J['wr' + s]); L['sh' + s].location = J['sh' + s]; L['el' + s].location = J['el' + s]
         L['hand' + s].location = J['wr' + s] + (J['wr' + s] - J['el' + s]).normalized() * .06
         place(L['th' + s], J['hp' + s], J['kn' + s]); place(L['sn' + s], J['kn' + s], J['an' + s]); L['kn' + s].location = J['kn' + s]; L['ft' + s].location = J['an' + s] + V((0, -.07, -.035))
 bpy.ops.mesh.primitive_plane_add(size=12); add(bpy.context.object, mat('fl', (.35, .24, .15)))
-bpy.ops.mesh.primitive_plane_add(size=12, location=(0, 1.8, 3), rotation=(math.pi / 2, 0, 0)); add(bpy.context.object, mat('wl', (.55, .56, .52)))
-cam = bpy.data.objects.new('c', bpy.data.cameras.new('c')); S.collection.objects.link(cam); cam.location = (0, -3.6, 1.15); cam.rotation_euler = (math.radians(89), 0, 0); cam.data.lens = 34; S.camera = cam
+bpy.ops.mesh.primitive_plane_add(size=12, location=(0, 1.8 / K, 3), rotation=(math.pi / 2, 0, 0)); add(bpy.context.object, mat('wl', (.55, .56, .52)))
+cam = bpy.data.objects.new('c', bpy.data.cameras.new('c')); S.collection.objects.link(cam); cam.location = V((0, -3.6, 1.15)) / K; cam.rotation_euler = (math.radians(89), 0, 0); cam.data.lens = 34; S.camera = cam
 for loc, e in (((-2, -3, 3.5), 160), ((2.5, -2, 2.5), 80)):
     l = bpy.data.lights.new('l', 'AREA'); l.energy = e; l.size = 2; o = bpy.data.objects.new('l', l); o.location = loc; S.collection.objects.link(o)
     o.rotation_euler = (V((0, 0, 1)) - V(loc)).to_track_quat('-Z', 'Y').to_euler()
