@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<!-- 카메라 영상이 밖으로 나가지 않도록, 인식 모델을 받는 주소 외의 외부 연결을 막습니다. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' blob: data: ws://localhost:* https://storage.googleapis.com/mediapipe-models/" />
+<title>거인의 도시 구하기</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%233b6fd4'/><path d='M5 19a11 11 0 0 1 22 0z' fill='%23ffc62e'/><rect x='3' y='19' width='26' height='4' rx='2' fill='%23ff6b3d'/></svg>" />
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hud" hidden>
+  <div id="health"><span>도시 체력</span><i><b></b></i><em>100</em></div>
+  <div id="saved"><span>구한 시민</span><em>0</em></div>
+</div>
+<div id="cues" role="status"></div>
+<div id="toast" role="status"></div>
+<figure id="mirror" hidden><canvas width="640" height="360"></canvas><figcaption></figcaption></figure>
+<main id="screen"></main>
+<nav id="tools"></nav>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

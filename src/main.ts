@@ -1,0 +1,264 @@
+import '@fontsource/jua';
+import './style.css';
+import * as THREE from 'three';
+import * as audio from './audio';
+import { aimMatch, GestureTracker, type Hint } from './gesture';
+import { icon, type Icon } from './icons';
+import { Kit } from './kit';
+import { Camera, PoseEye } from './pose';
+import { BridgeIncident, CarryIncident, citizensOf, DUO, FireIncident, make, practice, R, RockIncident, score, SOLO, STAGE_NAMES, stars, type Incident, type Kind, type Wave } from './rules';
+import { DECK, SITES, World } from './world';
+
+const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s)!;
+const q = new URLSearchParams(location.search), testVideo = import.meta.env.DEV ? q.get('video') : null;
+type Mode = 'boot' | 'title' | 'setup' | 'ready' | 'play' | 'rest' | 'result';
+const SAY: Record<Exclude<Hint, null>, string> = { bothUp: '두 팔을 모두 들어요!', higher: '손을 머리 위까지!', oneArm: '한 팔만 뻗어요!', straighten: '팔을 쭉 펴요!', pushBoth: '두 손을 앞으로 쭉!', joinHands: '두 손을 모아요!' };
+const WHO = ['왼쪽 거인', '오른쪽 거인'], KINDS: [Kind, string][] = [['bridge', '다리 받치기'], ['fire', '불 끄기'], ['rock', '바위 막기'], ['carry', '시민 옮기기']];
+
+/** 카메라 앞의 한 사람. 혼자 하면 한 명, 둘이 하면 두 명입니다. */
+interface Player { eye: PoseEye; track: GestureTracker; /** 물줄기가 향하는 곳 */ water: THREE.Vector3 | null; hit: boolean; hintFor: number; hint: string }
+const cam = new Camera(), kit = new Kit();
+const everyone: Player[] = [0, 1].map(() => ({ eye: new PoseEye(cam), track: new GestureTracker(), water: null, hit: false, hintFor: 0, hint: '' }));
+let players = [everyone[0]], turn = 0;
+let world: World, mode: Mode = 'boot', duo = localStorage.getItem('duo') === '1', stage = 0, drill: Kind | null = null, waves: Wave[] = SOLO[0], index = 0, live: Incident[] = [], ons: boolean[] = [];
+let health = 100, citizens = 0, banked = 0, timer = 0, held = 0, lostFor = 0, paused = false, honk = 0, holder = -1, seen: number[] = [];
+
+// ---------- 기록 ----------
+interface Best { stars: number; score: number }
+const book = (): Record<string, Best> => { try { return JSON.parse(localStorage.getItem('best2') ?? '{}'); } catch { return {}; } };
+const keyOf = (i: number, two = duo) => `${two ? 'duo' : 'solo'}${i}`;
+
+// ---------- 화면 글 ----------
+function setHtml(el: HTMLElement, html: string) { if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; } }
+interface Card { icon: Icon; title: string; sub: string; color: string; bar: number; who?: number }
+/** 지금 할 일 카드. 사고가 겹치면 나란히 보여 줍니다. */
+function cards(list: Card[]) {
+  const box = $('#cues'); box.dataset.n = String(list.length);
+  while (box.children.length > list.length) box.lastElementChild!.remove();
+  list.forEach((c, i) => {
+    let el = box.children[i] as HTMLElement | undefined; if (!el) { el = document.createElement('div'); box.append(el); }
+    setHtml(el, `${c.who !== undefined ? `<em class="who w${c.who}">${WHO[c.who]}</em>` : ''}<div class="pic">${icon(c.icon)}</div><div><strong>${c.title}</strong><p>${c.sub}</p><i class="bar"><b></b></i></div>`);
+    el.className = `cue ${c.color}`; el.querySelector<HTMLElement>('.bar b')!.style.transform = `scaleX(${Math.min(1, Math.max(0, c.bar))})`;
+  });
+}
+let toastT = 0;
+function toast(text: string, kind = '') { const el = $('#toast'); el.textContent = text; el.className = ''; void el.offsetWidth; el.className = `on ${kind}`; clearTimeout(toastT); toastT = window.setTimeout(() => { el.className = ''; }, 1500); }
+function hud() {
+  const h = $('#health'); h.querySelector('b')!.style.transform = `scaleX(${health / 100})`; h.querySelector('em')!.textContent = String(Math.ceil(health)); h.className = health < 40 ? 'low' : '';
+  $('#saved em').textContent = `${citizens}명`;
+}
+function screen(html: string, cls = '') { const el = $('#screen'); el.innerHTML = html; el.className = cls; el.hidden = !html; }
+function tools() {
+  setHtml($('#tools'), `${['setup', 'ready', 'play', 'rest', 'result'].includes(mode) ? '<button data-act="title">처음으로</button>' : ''}${['setup', 'ready', 'play', 'rest'].includes(mode) ? '<button data-act="camera">카메라 바꾸기</button>' : ''}<button data-act="mute">${audio.muted ? '소리 켜기' : '소리 끄기'}</button>`);
+}
+const starRow = (n: number) => [0, 1, 2].map((i) => `<svg viewBox="0 0 24 24" class="${i < n ? 'on' : ''}" style="--i:${i}"><path d="M12 2l3 6.600 7 .8-5.200 4.800 1.500 7L12 17.600 5.700 21.200l1.500-7L2 9.400l7-.8z"/></svg>`).join('');
+
+// ---------- 흐름 ----------
+function go(m: Mode) { mode = m; document.body.dataset.mode = m; $('#hud').hidden = !(m === 'play' || m === 'rest'); $('#mirror').hidden = m === 'title' || m === 'boot'; paused = false; lostFor = 0; if (m !== 'play') { audio.quiet(); audio.setTense(false); } tools(); }
+function clearWave() { live = []; ons = []; world.endRocks(); world.endCarry(); }
+function title() {
+  go('title'); clearWave(); cards([]); world.setDuo(duo); world.shot = 'title'; world.fx.clear(); cam.stop(); const b = book();
+  screen(`<section class="title"><h1>거인의<br>도시 구하기</h1><p class="lead">내가 움직이면 거인도 똑같이 움직여요.<br>다리, 불, 바위, 갇힌 시민까지 도시를 지켜 주세요.</p>
+    <div class="pick" role="group" aria-label="인원"><button data-act="solo" aria-pressed="${!duo}">혼자 하기</button><button data-act="duo" aria-pressed="${duo}">둘이 협동하기</button></div>
+    ${duo ? '<p class="lead small">웹캠 앞에 두 사람이 나란히 서요. 화면 왼쪽에 보이는 사람이 왼쪽 거인이에요.</p>' : ''}
+    <ol class="stages">${STAGE_NAMES.map((n, i) => `<li><button data-act="stage" data-i="${i}"><b>${i + 1}</b><span>${n}</span><i aria-label="별 ${b[keyOf(i)]?.stars ?? 0}개">${starRow(b[keyOf(i)]?.stars ?? 0)}</i></button></li>`).join('')}</ol>
+    <div class="row"><span>동작 연습</span>${KINDS.map(([k, n]) => `<button data-act="drill" data-k="${k}">${n}</button>`).join('')}</div>
+    <p class="note">카메라 영상은 이 컴퓨터 안에서만 분석하고, 저장하거나 밖으로 보내지 않아요.</p></section>`, 'left');
+}
+const panel = (h: string, p: string, retry = true) => screen(`<section class="panel"><h2>${h}</h2><p>${p}</p>${retry ? '<button class="go" data-act="retry">다시 시도하기</button>' : ''}</section>`, 'mid');
+function choose(i: number, kind: Kind | null) { stage = i; drill = kind; if (kind) duo = false; waves = kind ? practice(kind) : (duo ? DUO : SOLO)[i]; }
+async function begin() {
+  audio.unlock(); go('setup'); cards([]); held = 0; clearWave(); world.setDuo(duo); world.shot = 'play';
+  players = duo ? everyone : [everyone[0]];
+  everyone.forEach((p, i) => { p.eye.reset(duo ? (i ? 'right' : 'left') : 'full', duo ? everyone[1 - i].eye : null); p.track = new GestureTracker(); p.water = null; p.hit = false; });
+  panel('카메라를 켜고 있어요', '화면 위쪽에 카메라 사용을 묻는 창이 뜨면 허용을 눌러 주세요.', false);
+  try { await cam.open(localStorage.getItem('camera') ?? undefined, testVideo).catch((e) => { if (e?.name !== 'OverconstrainedError') throw e; localStorage.removeItem('camera'); return cam.open(); }); }
+  catch (e) {
+    const name = (e as Error)?.name, why = name === 'NotAllowedError' ? '카메라 사용이 막혀 있어요. 주소창 왼쪽의 카메라 표시를 눌러 허용으로 바꿔 주세요.' : name === 'NotFoundError' ? '연결된 카메라를 찾지 못했어요. 웹캠을 꽂고 다시 시도해 주세요.' : '다른 프로그램이 카메라를 쓰고 있을 수 있어요. 그 프로그램을 끄고 다시 시도해 주세요.';
+    if (mode === 'setup') panel('카메라를 켤 수 없어요', why); return;
+  }
+  if (mode !== 'setup') { cam.stop(); return; }
+  panel('동작 인식을 준비하고 있어요', '처음 한 번은 조금 걸려요.', false);
+  try { for (const p of players) await p.eye.loadModel(); }
+  catch (e) { console.error(e); if (mode === 'setup') panel('동작 인식을 준비하지 못했어요', '처음 한 번은 인터넷 연결이 필요해요. 연결을 확인하고 다시 시도해 주세요.'); return; }
+  if (mode === 'setup') ready();
+}
+function ready() { go('ready'); held = 0; clearWave(); world.shot = 'play'; screen(''); audio.startMusic(); }
+function start() { index = 0; health = 100; citizens = banked = 0; clearWave(); audio.setStage(drill ? 0 : stage); rest(3.4); audio.sfx.go(); }
+function rest(sec: number) { go('rest'); timer = sec; world.shot = 'play'; hud(); }
+function spawn() {
+  clearWave(); go('play'); const wave = waves[index]; live = wave.map((s) => make(s, duo ? 1 + (wave.length - 1) * 0.4 : wave.length)); ons = live.map(() => false); seen = live.map(() => 0); holder = -1;
+  for (const i of live) { if (i instanceof RockIncident) world.startRocks(i); if (i instanceof CarryIncident) world.startCarry(i, world.giants[duo ? i.plan.owner ?? 0 : 0]); }
+  for (const p of players) { p.hintFor = 0; p.hint = ''; }
+  world.shake = 1; audio.sfx.alarm(); audio.setTense(true); hud();
+}
+const DONE: Record<Kind, string> = { bridge: '모두 건넜어요!', fire: '불을 껐어요!', rock: '바위를 막았어요!', carry: '시민을 구했어요!' };
+function settle(i: Incident) {
+  if (i.outcome === 'saved') {
+    audio.sfx.saved(); toast(DONE[i.kind], 'good');
+    world.fx.confetti(i instanceof FireIncident ? world.sitePos(i.site) : i instanceof CarryIncident ? new THREE.Vector3(-i.side * 1.9, 0.5, -3.5) : i instanceof RockIncident ? world.guard(0).setX(0) : new THREE.Vector3(0, DECK.y, DECK.z));
+    if (i instanceof FireIncident) { world.cheer(i.site); audio.sfx.hiss(); }
+  } else { audio.sfx.lost(); toast('구조대가 도와줬어요. 다음엔 할 수 있어요!'); }
+}
+function endWave() { banked += live.reduce((n, i) => n + i.saved, 0); citizens = banked; index++; if (index >= waves.length || health <= 0) { index = waves.length; go('rest'); timer = 2.8; hud(); } else rest(R.rest); }
+const hasNext = () => !drill && stage < 4 && stars(citizens, citizensOf(waves), health) > 0;
+function result() {
+  go('result'); clearWave(); cards([]); world.shot = 'result'; const n = stars(citizens, citizensOf(waves), health), s = score(citizens, health), b = book(), old = b[keyOf(stage)], next = hasNext();
+  if (!drill) { b[keyOf(stage)] = { stars: Math.max(n, old?.stars ?? 0), score: Math.max(s, old?.score ?? 0) }; localStorage.setItem('best2', JSON.stringify(b)); }
+  const total = STAGE_NAMES.reduce((t, _, i) => t + (b[keyOf(i)]?.score ?? 0), 0), all = STAGE_NAMES.reduce((t, _, i) => t + (b[keyOf(i)]?.stars ?? 0), 0);
+  const head = drill ? '연습을 마쳤어요!' : n === 3 ? (stage === 4 ? '도시의 영웅이에요!' : '도시를 완벽하게 지켰어요!') : n ? '도시를 구했어요!' : '다시 한번 구해 볼까요?';
+  screen(`<section class="title"><p class="tag">${drill ? '동작 연습' : `${stage + 1}단계 ${STAGE_NAMES[stage]}`}${duo ? ', 둘이 협동' : ''}</p><h2 class="big">${head}</h2><div class="stars">${starRow(n)}</div>
+    <dl><div><dt>구한 시민</dt><dd>${citizens}명</dd></div><div><dt>도시 체력</dt><dd>${Math.ceil(health)}</dd></div><div><dt>${duo ? '둘이 합친 점수' : '점수'}</dt><dd>${s.toLocaleString()}</dd></div></dl>
+    ${drill ? '' : `<p class="lead small">${!old || s > old.score ? '새로운 최고 점수예요!' : `이 단계 최고 점수 ${old.score.toLocaleString()}`} 모은 별 ${all}개, 모든 단계 합계 ${total.toLocaleString()}점</p>`}
+    <div class="acts">${next ? `<button class="go" data-act="next">${stage + 2}단계로 가기</button>` : ''}<button class="go ${next ? 'sub' : ''}" data-act="again">다시 하기</button></div><p class="lead small">${duo ? '둘 다 ' : ''}두 팔을 들고 있으면 ${next ? '다음 단계로 가요' : '다시 시작돼요'}.</p></section>`, 'left');
+  audio.sfx.fanfare(); for (let i = 0; i < n; i++) setTimeout(() => audio.sfx.star(i), 700 + i * 320); held = -3;
+}
+function replay(next: boolean) { if (next) choose(stage + 1, null); ready(); start(); }
+
+// ---------- 매 프레임 ----------
+const active = <T extends Incident>(c: new (...a: never[]) => T) => live.filter((i): i is T => i instanceof c && !i.outcome);
+function playFrame(dt: number) {
+  const fires = active(FireIncident), wet = new Set<Incident>(); holder = -1;
+  players.forEach((p, n) => { // 물줄기: 가리킨 쪽에 가장 잘 맞는 불로
+    p.water = null; p.hit = false; const a = p.track.aim; if (!a || !fires.length) return;
+    const g = world.giants[n]; let best = -1, goal: FireIncident | null = null;
+    for (const f of fires) { const m = aimMatch(a, world.angleTo(f.site, g)); if (m > best) { best = m; goal = f; } }
+    if (goal && best >= 0) { p.hit = true; p.water = world.sitePos(goal.site).setY(SITES[goal.site].top + 0.35); wet.add(goal); } else p.water = world.missPoint(a.x * Math.max(0.4, a.flat), a.y, g);
+  });
+  const block = players.some((p) => p.track.block), list: Card[] = []; let rumble = 0, fireVol = 0;
+  live.forEach((i, n) => {
+    if (i.outcome) return;
+    const who = duo ? i.plan.owner : undefined, was = ons[n]; let on = false, c: Omit<Card, 'bar' | 'who'>, bar = -1;
+    if (i instanceof BridgeIncident) {
+      holder = players.findIndex((p) => p.track.support); on = holder >= 0; if (on && !was) { audio.sfx.grip(); world.shake = 0.5; } if (!on && was) audio.sfx.slip(); rumble = on ? 0.1 : 0.5;
+      if (!on && (honk -= dt) < 0) { honk = 2.2 + Math.random() * 2; audio.sfx.honk(); }
+      c = on ? { icon: 'support', title: '그대로 버텨요!', sub: '자동차가 건너고 있어요', color: 'good' } : { icon: 'support', title: '두 팔로 다리를 받쳐요!', sub: '두 손을 머리 위로 번쩍 들어요', color: 'bridge' };
+    } else if (i instanceof FireIncident) {
+      on = wet.has(i); fireVol = Math.max(fireVol, 0.35 * i.heat); const left = SITES[i.site].x < 0;
+      c = { icon: left ? 'aimL' : 'aimR', ...(on ? { title: '좋아요, 계속 쏴요!', sub: '불이 작아지고 있어요', color: 'good' } : { title: `${left ? '왼쪽' : '오른쪽'} 불을 가리켜요!`, sub: '한 팔만 쭉 뻗으면 손끝에서 물이 나가요', color: 'fire' }) };
+    } else if (i instanceof RockIncident) {
+      on = block; bar = i.fall(i.next); c = on ? { icon: 'block', title: '좋아요, 막고 있어요!', sub: `바위 ${i.next + 1} / ${i.rocks}`, color: 'good' } : { icon: 'block', title: '바위를 막아요!', sub: '빨간 고리가 작아질 때 두 손을 앞으로 쭉 뻗어요', color: 'rock' };
+    } else {
+      const k = i as CarryIncident; k.hand = players[duo ? k.plan.owner ?? 0 : 0].track.cup; on = k.hand !== null; const s = k.phase === 'ride' ? -k.side : k.side, dir = s < 0 ? '왼쪽' : '오른쪽';
+      c = { icon: s < 0 ? 'cupL' : 'cupR', ...(k.phase === 'ride' ? (k.rushing ? { title: '천천히, 천천히!', sub: '시민이 어지러워해요', color: 'rock' } : { title: `${dir}으로 천천히 옮겨요`, sub: '두 손을 모은 채 초록 자리까지 가요', color: 'good' }) : { title: `모은 두 손을 ${dir}으로!`, sub: '시민이 손에 탈 때까지 기다려요', color: 'carry' }) };
+    }
+    ons[n] = on; const before = i instanceof RockIncident ? i.next : 0; health = Math.max(0, health - i.step(dt, on));
+    if (i instanceof RockIncident && i.result[before]) { if (i.result[before] === 'blocked') { audio.sfx.block(); if (!i.outcome) toast('막았다!', 'good'); } else { audio.sfx.crash(); if (!i.outcome) toast('아이쿠! 다음 바위를 막아요'); } }
+    if (i.saved > seen[n] && i instanceof BridgeIncident) { audio.sfx.pop(i.saved / 2); world.fx.confetti(new THREE.Vector3(3.2, DECK.y + 0.4, DECK.z), 10); } seen[n] = i.saved;
+    if (i.outcome) settle(i); else list.push({ ...c, bar: bar >= 0 ? bar : i instanceof RockIncident ? 0 : i.progress, who });
+  });
+  list.sort((a, b) => (a.who ?? 0) - (b.who ?? 0)); cards(list);
+  audio.setLoop('rumble', rumble); audio.setLoop('fire', fireVol); audio.setLoop('water', players.some((p) => p.water) ? 0.3 : 0);
+  // 동작이 잘 안 될 때만 무엇을 고치면 되는지 알려 줍니다. 혼자서 여러 사고를 만나면 순서를 고르는 중일 수 있어 알려 주지 않습니다.
+  players.forEach((p, n) => {
+    const mine = live.map((i, k) => ({ i, on: ons[k] })).filter(({ i }) => !i.outcome && (!duo || i.plan.owner === n)), m = mine.length === 1 && !mine[0].on ? mine[0].i : null;
+    let text = ''; if (m && !(m instanceof RockIncident && m.fall(m.next) < 0.35)) { const h = p.track.hint(({ bridge: 'support', fire: 'aim', rock: 'block', carry: 'cup' } as const)[m.kind]); text = h ? SAY[h] : m instanceof FireIncident && p.water && !p.hit ? '불이 있는 쪽으로!' : ''; }
+    p.hintFor = text && text === p.hint ? p.hintFor + dt : 0; p.hint = text; if (p.hintFor > 0.9) { toast(duo ? `${WHO[n]}, ${text}` : text); p.hintFor = -1.6; }
+  });
+  citizens = banked + live.reduce((n, i) => n + i.saved, 0); hud();
+  if (live.every((i) => i.outcome) || health <= 0) endWave();
+}
+function restFrame(dt: number) {
+  const before = Math.ceil(timer); timer -= dt; for (const p of players) { p.water = null; p.hit = false; }
+  if (index >= waves.length) { cards([]); if (timer <= 0) result(); return; }
+  if (Math.ceil(timer) < before && timer < 3 && timer > 0) audio.sfx.tick();
+  const sec = Math.max(1, Math.ceil(timer)), first = index === 0;
+  if (!first && timer > R.rest - 1.6) cards([]);
+  else cards([{ icon: 'rest', title: first ? (drill ? '동작 연습' : `${stage + 1}단계 ${STAGE_NAMES[stage]}`) : '팔을 내리고 쉬어요', sub: first ? `팔을 내리고 준비해요, ${sec}초` : waves[index].length > 1 && !duo ? `${sec}초 뒤에 사고가 ${waves[index].length}가지 겹쳐요. 하나씩 해결해요` : `${sec}초 뒤에 다음 사고가 일어나요`, color: 'rest', bar: timer / (first ? 3.4 : R.rest) }]);
+  if (timer <= 0) spawn();
+}
+function readyFrame(dt: number) {
+  const up = players.every((p) => p.track.visible && p.track.support); held = up ? held + dt : Math.max(0, held - dt * 2);
+  cards(players.map((p, n): Card => {
+    const s = p.track, lm = p.eye.landmarks, far = s.visible && lm && Math.abs(lm[11].x - lm[12].x) * p.eye.aspect > 0.5, side = Math.abs(s.offset) > (duo ? 0.75 : 0.9) ? (s.offset > 0 ? '왼쪽' : '오른쪽') : '';
+    const base = { bar: Math.min(1, held), who: duo ? n : undefined };
+    if (!s.visible) return { icon: 'stand', title: duo ? `${n ? '오른쪽' : '왼쪽'} 칸에 서 주세요` : '화면 가운데에 서 주세요', sub: duo ? '둘이 나란히, 허리까지 보이게 서요' : '머리부터 허리까지 보이게 두 걸음쯤 물러나요', color: 'rest', ...base };
+    if (far) return { icon: 'stand', title: '조금 더 뒤로 가 주세요', sub: '팔을 들어도 손이 화면에 보이면 좋아요', color: 'rest', ...base };
+    if (side) return { icon: 'stand', title: `${side}으로 조금 옮겨요`, sub: duo ? '내 칸 가운데에 서면 잘 보여요' : '화면 가운데에 서면 잘 보여요', color: 'rest', ...base };
+    return { icon: 'support', title: s.support ? '좋아요, 그대로!' : '두 팔을 들면 시작해요', sub: duo ? '둘이 함께 들어야 시작해요' : '거인도 나를 따라 팔을 들어요', color: s.support ? 'good' : 'bridge', ...base };
+  }));
+  if (held >= 1) start();
+}
+
+const BONES = [[11, 12], [11, 23], [12, 24], [23, 24], [11, 13], [13, 15], [12, 14], [14, 16]];
+const doing = (s: GestureTracker) => (!s.visible ? '몸이 보이지 않아요' : s.support ? '두 팔 받치기' : s.cup !== null ? '두 손 모으기' : s.block ? '두 손 막기' : s.aim ? `${s.aim.side === 'R' ? '오른팔' : '왼팔'} 가리키기` : '나를 보고 있어요');
+const busy = (s: GestureTracker) => s.visible && (s.support || s.block || s.cup !== null || !!s.aim);
+function drawMirror() {
+  const fig = $('#mirror'); if (fig.hidden) return;
+  const c = fig.firstElementChild as HTMLCanvasElement, v = cam.video; if (!v.videoWidth) return;
+  const w = 640, h = Math.round((w * v.videoHeight) / v.videoWidth), k = w / v.videoWidth; if (c.height !== h) c.height = h;
+  const g = c.getContext('2d')!; g.save(); g.translate(w, 0); g.scale(-1, 1); g.drawImage(v, 0, 0, w, h); g.restore(); g.lineCap = 'round';
+  if (duo) { g.strokeStyle = '#ffcb3d'; g.lineWidth = 4; g.setLineDash([14, 12]); g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.stroke(); g.setLineDash([]); }
+  players.forEach((p, n) => {
+    const lm = p.eye.landmarks, s = p.track, r = p.eye.region; if (!lm || !s.visible) return;
+    const P = (i: number) => [w - (r.x + lm[i].x * r.w) * k, lm[i].y * h] as const, line = (bones: number[][], col: string, lw: number) => { g.strokeStyle = col; g.lineWidth = lw; g.beginPath(); for (const [a, b] of bones) { g.moveTo(...P(a)); g.lineTo(...P(b)); } g.stroke(); };
+    line(BONES, '#2b3a67', 13); line(BONES, n ? '#ffb3d0' : '#9be8ff', 6);
+    line(s.support || s.block || s.cup !== null ? BONES.slice(4) : s.aim ? (s.aim.side === 'R' ? BONES.slice(6) : BONES.slice(4, 6)) : [], '#ffcb3d', 9);
+    for (const i of [15, 16]) { const [x, y] = P(i); g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, duo ? 8 : 10, 0, 7); g.fill(); }
+  });
+  fig.className = `${duo ? 'two ' : ''}${players.every((p) => busy(p.track)) ? 'on' : ''}`;
+  setHtml(fig.lastElementChild as HTMLElement, players.map((p) => `<span class="${duo && busy(p.track) ? 'on' : ''}">${doing(p.track)}</span>`).join(''));
+}
+
+let last = performance.now(), clock = 0, speed = 1;
+function frame(now: number) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000) * speed; last = now; clock += dt;
+  const on = mode !== 'boot' && mode !== 'title' && mode !== 'setup';
+  // 둘이 할 때는 한 프레임에 한 사람씩 번갈아 분석해 화면이 끊기지 않게 합니다.
+  if (on) for (let k = 0; k < players.length; k++) { const p = players[(turn + k) % players.length]; if (!p.eye.detect(now)) continue; p.track.update(p.eye.landmarks, p.eye.world, p.eye.aspect, now); turn = (turn + k + 1) % players.length; break; }
+  if (on && cam.ended) { go('setup'); cards([]); panel('카메라 연결이 끊어졌어요', '웹캠을 확인하고 다시 시도해 주세요.'); }
+  if (mode === 'play' || (mode === 'rest' && index < waves.length)) { // 화면에서 벗어나면 시간을 멈추고 기다립니다.
+    const gone = players.findIndex((p) => !p.track.visible); lostFor = gone < 0 ? 0 : lostFor + dt; paused = lostFor > 0.7;
+    if (paused) { audio.quiet(); cards([{ icon: 'stand', title: '잠깐 멈췄어요', sub: duo ? `${WHO[gone]}이 화면 안으로 돌아오면 이어서 해요` : '화면 안으로 돌아오면 이어서 해요', color: 'rest', bar: 0 }]); }
+  }
+  if (!paused) {
+    if (mode === 'play') playFrame(dt); else if (mode === 'rest') restFrame(dt); else if (mode === 'ready') readyFrame(dt);
+    else if (mode === 'result') { held = players.every((p) => p.track.support) ? held + dt : Math.min(0, held + dt); if (held > 1.2) replay(hasNext()); }
+  }
+  drawWorld(dt, on); drawMirror();
+}
+function drawWorld(dt: number, on: boolean) {
+  const t = clock, step = paused ? 0 : dt, play = mode === 'play', bridge = live.find((i): i is BridgeIncident => i instanceof BridgeIncident) ?? null, rock = live.find((i): i is RockIncident => i instanceof RockIncident) ?? null;
+  const carry = live.filter((i): i is CarryIncident => i instanceof CarryIncident), fires = active(FireIncident), held = !!bridge && !bridge.outcome && holder >= 0 && play && !paused;
+  // 바위와 시민 구조 때는 다리 가운데를 들어 올려 거인의 손이 잘 보이게 합니다.
+  world.bridge(bridge, held, !bridge && mode !== 'title' && mode !== 'result' && (!!rock || carry.length > 0), step, t);
+  world.clearFires(); for (const f of fires) world.burn(f.site, f.heat, play && ons[live.indexOf(f)], step, t);
+  const rocking = rock && !rock.outcome ? rock : null, face = mode === 'title' || mode === 'result';
+  world.rocks(rock, play && players.some((p) => p.track.block), step, t, (e) => (e === 'fall' ? audio.sfx.whistle() : audio.sfx.splash()));
+  world.giants.forEach((g, n) => {
+    const p = players[n], s = p?.track, see = on && !!s?.visible, act = play && see && !paused, mine = carry.find((c) => !duo || c.plan.owner === n);
+    const cup = act && mine && !mine.outcome && s.cup !== null ? world.cupAt(mine.phase === 'ride' ? mine.at : s.cup, g) : null;
+    const block = act && !cup && rocking && s.block ? world.guard(rocking.sideOf(rocking.next)) : null;
+    g.update({ dt, time: t + n * 1.3, world: see ? p.eye.world : null, offset: see && !face ? s.offset : 0, wave: face && !(mode === 'result' && see && busy(s)),
+      grip: held && s?.support ? { y: world.gripY, z: DECK.z + 0.66 } : null, aim: act && s.aim ? { side: s.aim.side, to: p.hit ? p.water : null } : null, block, cup,
+      look: act && mine && !mine.outcome ? null : fires.length ? world.sitePos((fires.find((f) => f.plan.owner === n) ?? fires[0]).site) : rocking ? world.guard(rocking.sideOf(rocking.next)) : null });
+    if (act && s.aim && p.water) world.fx.water(g.tip(s.aim.side), p.water, p.hit, dt);
+  });
+  world.carry(step, t, (i) => audio.sfx.hop(i));
+  world.update(dt, t, fires.map((f) => f.site)); world.render();
+}
+
+document.addEventListener('click', async (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-act]'), act = el?.dataset.act; if (!el || !act) return; audio.unlock();
+  if (act === 'solo' || act === 'duo') { duo = act === 'duo'; localStorage.setItem('duo', duo ? '1' : '0'); title(); }
+  else if (act === 'stage') { choose(Number(el.dataset.i), null); void begin(); } else if (act === 'drill') { choose(0, el.dataset.k as Kind); void begin(); }
+  else if (act === 'retry') void begin(); else if (act === 'again') replay(false); else if (act === 'next') replay(true);
+  else if (act === 'title') { audio.stopMusic(); duo = localStorage.getItem('duo') === '1'; title(); } else if (act === 'mute') { audio.setMuted(!audio.muted); tools(); }
+  else if (act === 'camera') { const d = await cam.devices(); if (d.length < 2) { toast('연결된 카메라가 하나뿐이에요'); return; } const n = d[(d.findIndex((x) => x.deviceId === cam.current) + 1) % d.length]; localStorage.setItem('camera', n.deviceId); try { await cam.open(n.deviceId); toast(n.label.replace(/\s*\(.*\)$/, '') || '카메라를 바꿨어요'); } catch { void begin(); } }
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) { audio.quiet(); audio.stopMusic(); } else if (['ready', 'play', 'rest', 'result'].includes(mode)) audio.startMusic(); });
+
+async function boot() {
+  panel('도시를 꺼내고 있어요', '', false);
+  try {
+    const r = new THREE.WebGLRenderer({ canvas: $<HTMLCanvasElement>('#gl'), antialias: true, powerPreference: 'high-performance' });
+    r.setPixelRatio(Math.min(devicePixelRatio, 1.75)); r.shadowMap.enabled = true; r.toneMapping = THREE.NeutralToneMapping;
+    await kit.load(); world = new World(r, kit);
+  } catch (e) { console.error(e); panel('게임을 불러오지 못했어요', '화면을 새로 고쳐 주세요. 계속 안 되면 다른 브라우저로 열어 주세요.', false); return; }
+  const fit = () => world.resize(innerWidth, innerHeight); addEventListener('resize', fit); fit(); world.cut('title'); title(); requestAnimationFrame(frame);
+}
+if (import.meta.env.DEV) Object.assign(window, { __game: {
+  get s() { return { mode, duo, stage, index, health, citizens, paused, t: cam.video.currentTime, live: live.map((i, n) => ({ kind: i.kind, on: ons[n], out: i.outcome, p: i.progress, plan: i.plan, phase: (i as CarryIncident).phase, fall: i instanceof RockIncident ? i.fall(i.next) : undefined })), who: players.map((p) => ({ vis: p.track.visible, sup: p.track.support, aim: p.track.aim?.side ?? null, block: p.track.block, cup: p.track.cup, arms: p.track.arms, cost: p.eye.cost })) }; },
+  set speed(v: number) { speed = v; }, cam, players: everyone, get world() { return world; }, spawn: (w: Wave) => { waves = [w]; index = 0; health = 100; citizens = banked = 0; screen(''); spawn(); } } });
+void boot();
