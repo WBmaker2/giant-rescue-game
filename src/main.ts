@@ -1,4 +1,5 @@
 import { Awake } from './alive';
+import { offlineNote, startOffline } from './offline';
 import { disk } from './disk';
 import '@fontsource/jua';
 import './style.css';
@@ -108,7 +109,7 @@ function title() {
     ${duo ? '<p class="lead small">웹캠 앞에 두 사람이 나란히 서요. 화면 왼쪽에 보이는 사람이 왼쪽 거인이에요.</p>' : ''}
     <ol class="stages">${STAGE_NAMES.map((n, i) => `<li><button data-act="stage" data-i="${i}"><b>${i + 1}</b><span>${n}</span><i aria-label="별 ${b[keyOf(i)]?.stars ?? 0}개">${starRow(b[keyOf(i)]?.stars ?? 0)}</i></button></li>`).join('')}</ol>
     <div class="row"><button class="learn" data-act="learn">${learned() ? '튜토리얼' : '처음이라면 튜토리얼'}</button><span>동작 연습</span>${KINDS.map(([k, n]) => `<button data-act="drill" data-k="${k}">${n}</button>`).join('')}</div>
-    <p class="note">카메라 영상은 이 컴퓨터 안에서만 분석하고, 저장하거나 밖으로 보내지 않아요. <a href="https://wbmaker2.github.io/3d-webcam-game-hub/">다른 웹캠 게임 보기</a></p></section>`, 'left');
+    <p class="note">카메라 영상은 이 컴퓨터 안에서만 분석하고, 저장하거나 밖으로 보내지 않아요. ${offlineNote()} <a href="https://wbmaker2.github.io/3d-webcam-game-hub/">다른 웹캠 게임 보기</a></p></section>`, 'left');
 }
 /** 하는 사람 고르기. 혼자 할 때의 별과 점수를 이름마다 따로 쌓습니다. */
 function persons(ask = '') {
@@ -314,6 +315,7 @@ function drawMirror() {
 
 /** 몸으로 노는 동안 컴퓨터 화면이 꺼지지 않게 합니다. */
 const awake = new Awake();
+startOffline(() => mode !== 'title'); // 인터넷 없이 하기와 새 버전 알림
 let last = performance.now(), clock = 0, speed = 1;
 function frame(now: number) {
   requestAnimationFrame(frame); const real = (now - last) / 1000;
