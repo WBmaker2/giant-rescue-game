@@ -1,11 +1,12 @@
 /** 외부 음원 없이 코드로 직접 만든 배경음악과 효과음 */
+import { disk } from './disk';
 let ctx: AudioContext | null = null, master: GainNode, bus: GainNode | null = null, timer = 0;
-export let muted = localStorage.getItem('muted') === '1';
+export let muted = disk.getItem('muted') === '1';
 export function unlock() {
   if (!ctx) { ctx = new AudioContext(); master = ctx.createGain(); master.gain.value = muted ? 0 : 0.55; master.connect(ctx.destination); }
   void ctx.resume();
 }
-export function setMuted(m: boolean) { muted = m; localStorage.setItem('muted', m ? '1' : '0'); if (ctx) master.gain.value = m ? 0 : 0.55; }
+export function setMuted(m: boolean) { muted = m; disk.setItem('muted', m ? '1' : '0'); if (ctx) master.gain.value = m ? 0 : 0.55; }
 const hz = (n: number) => 440 * 2 ** ((n - 69) / 12);
 
 // ---------- 악기 ----------

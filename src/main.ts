@@ -1,3 +1,5 @@
+import { Awake } from './alive';
+import { disk } from './disk';
 import '@fontsource/jua';
 import './style.css';
 import * as THREE from 'three';
@@ -24,13 +26,13 @@ interface Player { eye: PoseEye; track: GestureTracker; /** 준비 단계의 몸
 const cam = new Camera(), kit = new Kit();
 const everyone: Player[] = [0, 1].map(() => ({ eye: new PoseEye(cam), track: new GestureTracker(), fit: new Measure(), water: null, hit: false, hintFor: 0, hint: '' }));
 let players = [everyone[0]], turn = 0;
-let world: World, mode: Mode = 'boot', duo = localStorage.getItem('duo') === '1', stage = 0, drill: Kind | null = null, waves: Wave[] = SOLO[0], index = 0, live: Incident[] = [], ons: boolean[] = [];
+let world: World, mode: Mode = 'boot', duo = disk.getItem('duo') === '1', stage = 0, drill: Kind | null = null, waves: Wave[] = SOLO[0], index = 0, live: Incident[] = [], ons: boolean[] = [];
 /** 튜토리얼 중이면 배우는 과정 */
 let course: Course | null = null;
 let health = 100, citizens = 0, banked = 0, timer = 0, held = 0, lostFor = 0, paused = false, /** 단추로 멈춘 중 */ stopped = false, honk = 0, holder = -1, seen: number[] = [];
 
 // ---------- 음성 안내 ----------
-const voice = new Speaker(browserMouth, audio.duck); let voiceOn = localStorage.getItem('voice') !== '0', nagFor = 0, nags = 1, told = '', tellFor = 0; const moved = new WeakSet<Incident>();
+const voice = new Speaker(browserMouth, audio.duck); let voiceOn = disk.getItem('voice') !== '0', nagFor = 0, nags = 1, told = '', tellFor = 0; const moved = new WeakSet<Incident>();
 onFail(() => toast('목소리가 나오지 않아요. 탭이 음소거인지 확인해 주세요'));
 const voiceSync = () => { voice.on = voiceOn && !audio.muted && available(); if (!voice.on) voice.hush(); };
 /** 사고마다 할 일을 말합니다. 이미 그 동작을 하고 있으면 말하지 않습니다. */
@@ -44,19 +46,19 @@ interface Best { stars: number; score: number }
 /** 한 사람의 기록 */
 interface Log { best: Record<string, Best>; /** 혼자 하기 튜토리얼을 마침 */ learned?: true }
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const people = parsePeople<Log>(localStorage.getItem('giant-people'), (v) => { const l = isObj(v) ? v : {}, best = Object.entries(isObj(l.best) ? l.best : {}).filter((e): e is [string, Best] => isObj(e[1]) && typeof e[1].stars === 'number' && typeof e[1].score === 'number'); return { best: Object.fromEntries(best), ...(l.learned === true ? { learned: true as const } : {}) }; });
-const savePeople = () => localStorage.setItem('giant-people', JSON.stringify(people));
+const people = parsePeople<Log>(disk.getItem('giant-people'), (v) => { const l = isObj(v) ? v : {}, best = Object.entries(isObj(l.best) ? l.best : {}).filter((e): e is [string, Best] => isObj(e[1]) && typeof e[1].stars === 'number' && typeof e[1].score === 'number'); return { best: Object.fromEntries(best), ...(l.learned === true ? { learned: true as const } : {}) }; });
+const savePeople = () => disk.setItem('giant-people', JSON.stringify(people));
 /** 혼자 할 때 이름을 골랐으면 그 사람 */
 const me = () => (duo ? undefined : current(people));
-const book = (): Record<string, Best> => { const p = me(); if (p) return p.log.best; try { return JSON.parse(localStorage.getItem('best2') ?? '{}') ?? {}; } catch { return {}; } };
-const keep = (b: Record<string, Best>) => { const p = me(); if (p) { p.log.best = b; savePeople(); } else localStorage.setItem('best2', JSON.stringify(b)); };
+const book = (): Record<string, Best> => { const p = me(); if (p) return p.log.best; try { return JSON.parse(disk.getItem('best2') ?? '{}') ?? {}; } catch { return {}; } };
+const keep = (b: Record<string, Best>) => { const p = me(); if (p) { p.log.best = b; savePeople(); } else disk.setItem('best2', JSON.stringify(b)); };
 const keyOf = (i: number, two = duo) => `${two ? 'duo' : 'solo'}${i}`;
 
 // ---------- 튜토리얼을 했는지 ----------
 const learnKey = () => `learned-${duo ? 'duo' : 'solo'}`;
 /** 이미 단계를 해 본 적이 있으면 배운 것으로 봅니다. */
-const learned = () => (me() ? !!me()!.log.learned : localStorage.getItem(learnKey()) === '1') || STAGE_NAMES.some((_, i) => book()[keyOf(i)]);
-const setLearned = () => { const p = me(); if (p) { p.log.learned = true; savePeople(); } else localStorage.setItem(learnKey(), '1'); };
+const learned = () => (me() ? !!me()!.log.learned : disk.getItem(learnKey()) === '1') || STAGE_NAMES.some((_, i) => book()[keyOf(i)]);
+const setLearned = () => { const p = me(); if (p) { p.log.learned = true; savePeople(); } else disk.setItem(learnKey(), '1'); };
 /** 둘이 튜토리얼이나 동작 연습을 하는 중인지. 두 사람이 모두 동작을 해 보게 합니다. */
 const pairUp = () => duo && !!(course || drill);
 /** 둘이 함께 해야 풀리는 사고인지 */
@@ -125,7 +127,7 @@ async function begin() {
   players = duo ? everyone : [everyone[0]];
   everyone.forEach((p, i) => { p.eye.reset(duo ? (i ? 'right' : 'left') : 'full', duo ? everyone[1 - i].eye : null); p.track = new GestureTracker(); p.water = null; p.hit = false; });
   panel('카메라를 켜고 있어요', '화면 위쪽에 카메라 사용을 묻는 창이 뜨면 허용을 눌러 주세요.', false);
-  try { await cam.open(localStorage.getItem('camera') ?? undefined, testVideo).catch((e) => { if (e?.name !== 'OverconstrainedError') throw e; localStorage.removeItem('camera'); return cam.open(); }); }
+  try { await cam.open(disk.getItem('camera') ?? undefined, testVideo).catch((e) => { if (e?.name !== 'OverconstrainedError') throw e; disk.removeItem('camera'); return cam.open(); }); }
   catch (e) {
     const name = (e as Error)?.name, why = name === 'NotAllowedError' ? '카메라 사용이 막혀 있어요. 주소창 왼쪽의 카메라 표시를 눌러 허용으로 바꿔 주세요.' : name === 'NotFoundError' ? '연결된 카메라를 찾지 못했어요. 웹캠을 꽂고 다시 시도해 주세요.' : '다른 프로그램이 카메라를 쓰고 있을 수 있어요. 그 프로그램을 끄고 다시 시도해 주세요.';
     if (mode === 'setup') panel('카메라를 켤 수 없어요', why); return;
@@ -310,6 +312,8 @@ function drawMirror() {
   setHtml(fig.lastElementChild as HTMLElement, players.map((p) => `<span class="${duo && busy(p.track) ? 'on' : ''}">${doing(p.track)}</span>`).join(''));
 }
 
+/** 몸으로 노는 동안 컴퓨터 화면이 꺼지지 않게 합니다. */
+const awake = new Awake();
 let last = performance.now(), clock = 0, speed = 1;
 function frame(now: number) {
   requestAnimationFrame(frame); const real = (now - last) / 1000;
@@ -317,7 +321,8 @@ function frame(now: number) {
   const on = mode !== 'boot' && mode !== 'title' && mode !== 'setup';
   // 둘이 할 때는 한 프레임에 한 사람씩 번갈아 분석해 화면이 끊기지 않게 합니다.
   if (on) for (let k = 0; k < players.length; k++) { const p = players[(turn + k) % players.length]; if (!p.eye.detect(now)) continue; p.track.update(p.eye.landmarks, p.eye.world, p.eye.aspect, now); if (mode === 'ready') measure(p, now); turn = (turn + k + 1) % players.length; break; }
-  if (on && cam.ended) { go('setup'); cards([]); panel('카메라 연결이 끊어졌어요', '웹캠을 확인하고 다시 시도해 주세요.'); }
+  const cut = on && cam.ended, ice = on && !cut && cam.stuck; if (cut || ice) { if (ice) cam.stop(); go('setup'); cards([]); panel(cut ? '카메라 연결이 끊어졌어요' : '카메라 화면이 멈췄어요', '웹캠을 확인하고 다시 시도해 주세요.'); }
+  awake.set(on && !cut && !ice && !stopped);
   if (stopped) { held = players.every((p) => p.track.support) ? held + dt : Math.min(0, held + dt); if (held > 1.2) resume(); }
   else if (canStop()) { // 화면에서 벗어나면 시간을 멈추고 기다립니다.
     const gone = players.findIndex((p) => !p.track.visible); lostFor = gone < 0 ? 0 : lostFor + dt; paused = lostFor > 0.7;
@@ -329,10 +334,10 @@ function frame(now: number) {
     else if (mode === 'result') { held = players.every((p) => p.track.support) ? held + dt : Math.min(0, held + dt); if (held > 1.2) { if (course) launch(); else replay(hasNext()); } }
   }
   drawWorld(dt, on); drawMirror();
-  if (mode === 'play' && !paused && quality.tick(real)) { world.setLook(quality.level); localStorage.setItem('giant-look', String(quality.level)); }
+  if (mode === 'play' && !paused && quality.tick(real)) { world.setLook(quality.level); disk.setItem('giant-look', String(quality.level)); }
 }
 /** 화면이 끊기면 그림 품질을 낮추고, 다음에도 그 품질로 시작합니다. */
-const quality = new Quality(Number(localStorage.getItem('giant-look') || 0));
+const quality = new Quality(Number(disk.getItem('giant-look') || 0));
 function drawWorld(dt: number, on: boolean) {
   const t = clock, step = paused ? 0 : dt, play = mode === 'play', bridge = live.find((i): i is BridgeIncident => i instanceof BridgeIncident) ?? null, rock = live.find((i): i is RockIncident => i instanceof RockIncident) ?? null;
   const carry = live.filter((i): i is CarryIncident => i instanceof CarryIncident), fires = active(FireIncident), held = !!bridge && !bridge.outcome && holder >= 0 && play && !paused;
@@ -356,7 +361,7 @@ function drawWorld(dt: number, on: boolean) {
 
 document.addEventListener('click', async (e) => {
   const el = (e.target as HTMLElement).closest<HTMLElement>('[data-act]'), act = el?.dataset.act; if (!el || !act) return; audio.unlock();
-  if (act === 'solo' || act === 'duo') { duo = act === 'duo'; localStorage.setItem('duo', duo ? '1' : '0'); title(); }
+  if (act === 'solo' || act === 'duo') { duo = act === 'duo'; disk.setItem('duo', duo ? '1' : '0'); title(); }
   else if (act === 'stage') { choose(Number(el.dataset.i), null); if (!learned()) learn(); void begin(); } else if (act === 'learn') { choose(0, null); learn(); void begin(); }
   else if (act === 'launch') launch(); else if (act === 'relearn') { learn(); replay(false); }
   else if (act === 'skip') { setLearned(); if (mode === 'play' || mode === 'rest') launch(); else { choose(stage, null); tools(); } }
@@ -365,9 +370,9 @@ document.addEventListener('click', async (e) => {
   else if (act === 'people') persons(); else if (act === 'ask') persons(people.now); else if (act === 'forget') { remove(people, people.now); savePeople(); persons(); }
   else if (act === 'name') { people.now = el.dataset.name!; savePeople(); persons(); $('#screen [aria-pressed=true]').focus(); }
   else if (act === 'retry') void begin(); else if (act === 'again') replay(false); else if (act === 'next') replay(true);
-  else if (act === 'title') { audio.stopMusic(); duo = localStorage.getItem('duo') === '1'; title(); } else if (act === 'mute') { audio.setMuted(!audio.muted); voiceSync(); tools(); }
-  else if (act === 'voice') { voiceOn = !voiceOn; localStorage.setItem('voice', voiceOn ? '1' : '0'); voiceSync(); tools(); if (voiceOn) { if (available()) voice.say('이제 말로 알려 줄게요.', 'now'); else toast('이 컴퓨터에는 한국어 목소리가 없어요'); } }
-  else if (act === 'camera') { const d = await cam.devices(); if (d.length < 2) { toast('연결된 카메라가 하나뿐이에요'); return; } const n = d[(d.findIndex((x) => x.deviceId === cam.current) + 1) % d.length]; localStorage.setItem('camera', n.deviceId); try { await cam.open(n.deviceId); toast(n.label.replace(/\s*\(.*\)$/, '') || '카메라를 바꿨어요'); } catch { void begin(); } }
+  else if (act === 'title') { audio.stopMusic(); duo = disk.getItem('duo') === '1'; title(); } else if (act === 'mute') { audio.setMuted(!audio.muted); voiceSync(); tools(); }
+  else if (act === 'voice') { voiceOn = !voiceOn; disk.setItem('voice', voiceOn ? '1' : '0'); voiceSync(); tools(); if (voiceOn) { if (available()) voice.say('이제 말로 알려 줄게요.', 'now'); else toast('이 컴퓨터에는 한국어 목소리가 없어요'); } }
+  else if (act === 'camera') { const d = await cam.devices(); if (d.length < 2) { toast('연결된 카메라가 하나뿐이에요'); return; } const n = d[(d.findIndex((x) => x.deviceId === cam.current) + 1) % d.length]; disk.setItem('camera', n.deviceId); try { await cam.open(n.deviceId); toast(n.label.replace(/\s*\(.*\)$/, '') || '카메라를 바꿨어요'); } catch { void begin(); } }
 });
 addEventListener('keydown', (e) => { if (e.key !== 'Escape' || e.repeat) return; if (stopped) resume(); else hold(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { hold(); voice.hush(); audio.quiet(); audio.stopMusic(); } else if (!stopped && ['ready', 'play', 'rest', 'result'].includes(mode)) audio.startMusic(); });

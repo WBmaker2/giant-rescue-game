@@ -42,6 +42,8 @@
 - 동작 연습은 둘이서도 할 수 있습니다. 다리와 바위는 둘이 함께, 불과 시민은 한 명씩 맡습니다.
 - 화면이 계속 끊기면 선명도와 그림자를 스스로 낮춥니다.
 
+카메라 화면이 얼어붙으면 놀이를 멈추고 알려 줍니다. 몸으로 노는 동안에는 컴퓨터 화면이 꺼지지 않게 브라우저에 부탁합니다. 브라우저가 저장을 막아 두어도 할 수 있지만, 그때는 창을 닫으면 기록이 사라집니다.
+
 ## 만든 방법
 
 - `blender/build_assets.py`: 모든 3D 모델 (`npm run assets` 로 다시 만들기)
@@ -53,3 +55,7 @@
 - `src/audio.ts`, `src/fx.ts`: 코드로 만든 음악과 효과음, 물·불·연기
 - 카메라 인식과 두 사람 구분 방식은 [interactive-run-game](https://github.com/WBmaker2/interactive-run-game)을 이어받았습니다.
 - `tests/fixtures/rescue.mp4` 는 `blender/build_test_person.py` 로 만든 가상 사람이며 실제 인물이 아닙니다. 개발 서버에서 `?video=/tests/fixtures/rescue.mp4` 를 붙이면 웹캠 없이 시험할 수 있습니다.
+
+## 라이선스
+
+코드와 직접 만든 3D 모델, 음악은 [MIT 라이선스](LICENSE)로 누구나 쓸 수 있습니다. 함께 쓰는 three.js(MIT), MediaPipe Tasks Vision(Apache-2.0), Jua 글꼴(SIL OFL)은 각자의 라이선스를 따릅니다.

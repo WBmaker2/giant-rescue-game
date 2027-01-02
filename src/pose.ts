@@ -2,13 +2,14 @@
  *  interactive-run-game 의 방식을 이어받아, 둘이 할 때는 화면을 반씩 나누어 각자 한 사람을 따라갑니다. */
 import { FilesetResolver, PoseLandmarker, type Landmark, type NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { sameBody, type Spot } from './gesture';
+import { Flow } from './alive';
 
 const LOCAL = 'models/pose_landmarker_full.task';
 const REMOTE = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task';
 
 export class Camera {
   video = document.createElement('video');
-  private stream: MediaStream | null = null;
+  private flow = new Flow(this.video); private stream: MediaStream | null = null;
   async open(deviceId?: string, testVideo?: string | null) {
     this.stop();
     const v = this.video;
@@ -21,11 +22,13 @@ export class Camera {
       });
       v.srcObject = this.stream;
     }
-    await v.play();
+    this.flow.reset(); await v.play();
   }
   get current() { return this.stream?.getVideoTracks()[0]?.getSettings().deviceId; }
   /** 카메라가 뽑히거나 꺼졌는지 */
   get ended() { return !!this.stream && !this.stream.active; }
+  /** 연결은 살아 있는데 화면만 멈췄는지. 카메라를 쓰는 동안 매 화면마다 봅니다. */
+  get stuck() { return !!this.stream?.active && this.flow.stuck(performance.now()); }
   stop() { this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; this.video.srcObject = null; }
   async devices() { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); }
 }
