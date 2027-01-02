@@ -8,4 +8,4 @@ const copyWasm = (): Plugin => ({
     for (const f of ['vision_wasm_internal.js', 'vision_wasm_internal.wasm']) cpSync(`node_modules/@mediapipe/tasks-vision/wasm/${f}`, `public/wasm/${f}`);
   },
 });
-export default defineConfig({ base: './', plugins: [copyWasm()], server: { port: 5190, strictPort: true }, preview: { port: 5190 }, build: { chunkSizeWarningLimit: 1500 } });
+export default defineConfig({ base: './', plugins: [copyWasm()], server: { port: 5191, strictPort: true }, preview: { port: 5191, strictPort: true }, build: { chunkSizeWarningLimit: 1500 } });

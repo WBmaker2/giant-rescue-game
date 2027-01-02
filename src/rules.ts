@@ -128,7 +128,12 @@ export const DUO: Wave[][] = [
   [[B(5, 0), F(1, 1), F(2, 1)], [C(1, 0), K(3, 1, 1)], [F(0, 0), F(3, 0), B(5, 1)], [K(3, -1, 0), C(-1, 1)]],
   [[B(5, 0), K(3, 1, 1), F(2, 1)], [C(1, 0), C(-1, 1)], [F(0, 0), K(3, 1, 0), B(5, 1)], [C(1, 0), F(1, 1), F(2, 1)], [F(0, 0), F(3, 0), B(5, 1), F(2, 1)]],
 ];
-export const practice = (kind: Kind): Wave[] => ({ bridge: [[B(3)], [B(4)], [B(5)]], fire: [[F(0)], [F(1)], [F(2)], [F(3)]], rock: [[K(3, 1)], [K(3, -1)]], carry: [[C(-1)], [C(1)], [C(-1)]] })[kind];
+/** 둘이 연습할 때 owner 가 없는 사고는 두 사람이 함께 해야 풀리고, 불과 시민은 한 명씩 맡습니다. 그래서 둘 다 모든 동작을 해 봅니다. */
+export const practice = (kind: Kind, two = false): Wave[] => ({
+  bridge: [[B(3)], [B(4)], [B(5)]], rock: [[K(3, 1)], [K(3, -1)]],
+  fire: two ? [[F(0, 0), F(1, 1)], [F(3, 0), F(2, 1)], [F(0, 0), F(1, 1)]] : [[F(0)], [F(1)], [F(2)], [F(3)]],
+  carry: two ? [[C(1, 0), C(-1, 1)], [C(1, 0), C(-1, 1)]] : [[C(-1)], [C(1)], [C(-1)]],
+})[kind];
 
 const worth = (s: Step) => (s.kind === 'bridge' ? s.cars! * R.perCar : s.kind === 'fire' ? R.perFire : s.kind === 'rock' ? s.rocks! * R.perRock : R.perCarry);
 export const citizensOf = (waves: Wave[]) => waves.flat().reduce((n, s) => n + worth(s), 0);

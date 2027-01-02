@@ -84,3 +84,10 @@ body[data-mode='title'] .title { max-width: min(52vw, 900px); } .title h1 { marg
 #tools .skip { background: var(--sun); } .row .learn { background: var(--sun); color: var(--ink); }
 @media (max-width: 860px) { #steps ol { display: none; } .demo { width: 92vw; margin-left: 0; } .learned { flex-wrap: wrap; } }
 @media (prefers-reduced-motion: reduce) { .demo { animation: none; } }
+
+/* 이름 고르기, 잠깐 멈춤 */
+.panel .acts { justify-content: center; } .panel .acts .go { margin: .8em 0 0; font-size: 26px; } .pick .namer { border-left: 2px solid rgb(43 58 103 / .25); border-radius: 0 12px 12px 0; }
+.names { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-height: 34vh; overflow: auto; margin: .8em 0; padding: 4px; } .names button { background: #fff; } .names [aria-pressed='true'] { background: var(--ink); color: #fff; }
+.people form { display: flex; gap: 8px; } .people input { flex: 1; min-width: 0; font: inherit; color: inherit; background: #fff; border: 2px solid var(--ink); border-radius: 12px; padding: .5em .8em; } .people form button { background: var(--ink); color: #fff; } .people .error { color: #b3261e; min-height: 1.5em; }
+.note a { color: inherit; white-space: nowrap; text-underline-offset: 3px; } .note a:focus-visible { outline: 4px solid var(--blue); outline-offset: 3px; }
+@media (max-width: 860px) { body[data-mode='title'] .title { max-width: 90vw; } }

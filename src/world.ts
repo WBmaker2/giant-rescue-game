@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Fx } from './fx';
 import { ALONE, Giant, type Look } from './giant';
 import { bake, type Kit } from './kit';
+import { LOOKS } from './quality';
 import { type BridgeIncident, type CarryIncident, type RockIncident } from './rules';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -38,10 +39,11 @@ export class World {
   private markers: THREE.Group[] = []; private glows: THREE.PointLight[] = []; private burning = 0; private open = 0; private stands: THREE.Object3D[] = [];
   private ferries: Ferry[] = []; private boulders: Boulder[] = []; private ring: THREE.Mesh; private shield: THREE.Mesh; private shieldK = 0; private boat: THREE.Object3D; private fill = new THREE.DirectionalLight(0xfff4e0, 0);
 
+  private sun = new THREE.DirectionalLight(0xfff1d6, 2.7);
   constructor(private renderer: THREE.WebGLRenderer, private kit: Kit) {
     const s = this.scene; s.background = new THREE.Color(0xbfe9ff); s.fog = new THREE.Fog(0xbfe9ff, 24, 62);
     const pm = new THREE.PMREMGenerator(renderer); s.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; s.environmentIntensity = 0.35;
-    const sun = new THREE.DirectionalLight(0xfff1d6, 2.7); sun.position.set(-8, 17, 7); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+    const sun = this.sun; sun.position.set(-8, 17, 7); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, far: 50 }); sun.shadow.normalBias = 0.03; sun.target.position.set(0, 0, -5);
     this.fill.position.set(4, 6, -12); s.add(this.fill, sun, sun.target, new THREE.HemisphereLight(0xe8f6ff, 0xc9dca0, 1.1));
 
@@ -117,6 +119,11 @@ export class World {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(6, 110), mat); m.rotation.x = -Math.PI / 2; m.position.set(0, -0.42, -38); return m;
   }
 
+  /** 그림 품질을 바꿉니다(quality.ts 의 LOOKS). */
+  setLook(level: number) {
+    const q = LOOKS[level], s = this.sun.shadow; this.renderer.setPixelRatio(Math.min(devicePixelRatio, q.ratio)); this.sun.castShadow = q.shadow > 0;
+    if (q.shadow && s.mapSize.x !== q.shadow) { s.mapSize.set(q.shadow, q.shadow); s.map?.dispose(); s.map = null; }
+  }
   resize(w: number, h: number) {
     this.renderer.setSize(w, h, false); const a = w / h; this.camera.aspect = a;
     this.camera.fov = a >= 1.6 ? 45 : Math.min(75, 2 * Math.atan((Math.tan(22.5 / 57.3) * 1.6) / a) * 57.3); this.camera.updateProjectionMatrix();
